@@ -42,6 +42,7 @@ public final class FirewallDashboardViewModel: ObservableObject {
     @Published public var showStopAllBlockingConfirmation = false
     @Published public var isChangingEmergencyBlockingState = false
     @Published public var showInternetKillSwitchConfirmation = false
+    @Published public var showLockdownConfirmation = false
 
     public let liveConnectionsViewModel: LiveConnectionsViewModel
     private let database: FirewallDatabase
@@ -57,6 +58,8 @@ public final class FirewallDashboardViewModel: ObservableObject {
     private let torRelayRangeService = TorRelayRangeService()
     private let reputationStore = ReputationBlockListStore.shared
     private var didSynchronizeStrictStartupLockAfterLaunch = false
+    private var lockdownExpiryTask: Task<Void, Never>?
+    private var scheduledLockdownExpiry: Date?
 
     public init(database: FirewallDatabase, liveConnectionsViewModel: LiveConnectionsViewModel, firewallService: FirewallBlockService) {
         self.database = database
@@ -79,6 +82,7 @@ public final class FirewallDashboardViewModel: ObservableObject {
             loginItemStatus = loginItemService.status()
             rebuildPreview()
             rebuildSnapshot()
+            synchronizeLockdownTimer()
             Task {
                 await refreshStartupStatus()
                 await synchronizeStrictStartupLockAfterLaunchIfNeeded()
@@ -201,6 +205,7 @@ public final class FirewallDashboardViewModel: ObservableObject {
         showStopAllBlockingConfirmation = false
         isChangingEmergencyBlockingState = true
         settings.isBlockingPaused = true
+        Self.clearLockdown(&settings)
         do {
             try database.save(settings: settings)
             rebuildPreview()
@@ -228,7 +233,7 @@ public final class FirewallDashboardViewModel: ObservableObject {
             rebuildPreview()
             try await firewallService.apply(anchorText: rulePreview, settings: settings)
             if settings.startupMode != .monitorOnly {
-                try await startupProtectionService.install(mode: settings.startupMode, rulePreview: rulePreview, backup: settings.backupAnchorBeforeRewrite)
+                try await startupProtectionService.install(mode: settings.startupMode, rulePreview: rulesWithoutLockdown(), backup: settings.backupAnchorBeforeRewrite)
                 settings.startupAnchorInstalled = true
                 settings.startupRulesLoaded = true
                 settings.lastStartupSynchronizationAt = Date()
@@ -264,6 +269,107 @@ public final class FirewallDashboardViewModel: ObservableObject {
             errorMessage = "Internet kill switch change failed: \(error.localizedDescription)"
         }
         isChangingEmergencyBlockingState = false
+    }
+
+    // MARK: Lockdown
+
+    /// Drops all inbound and outbound traffic except loopback, the DNS/DHCP exceptions chosen in
+    /// Settings, and enabled Trusted Allowlist entries. Public so detectors can trigger it.
+    public func engageLockdown(duration: LockdownDuration? = nil, reason: String = "Engaged manually") async {
+        showLockdownConfirmation = false
+        guard !settings.lockdownEnabled, !isChangingEmergencyBlockingState else { return }
+        isChangingEmergencyBlockingState = true
+        defer { isChangingEmergencyBlockingState = false }
+
+        let duration = duration ?? settings.lockdownDuration
+        let now = Date()
+        let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let restoreRules = rulesWithoutLockdown()
+        var next = settings
+        next.lockdownEnabled = true
+        next.lockdownToken = token
+        next.lockdownEngagedAt = now
+        next.lockdownExpiresAt = duration.seconds.map { now.addingTimeInterval($0) }
+        next.lockdownReason = reason
+        let lockdownRules = generator.rules(for: currentRules(), allowlist: allowlist, settings: next)
+        do {
+            try await firewallService.engageLockdown(
+                lockdownRules: lockdownRules,
+                restoreRules: restoreRules,
+                settings: next,
+                token: token,
+                revertAfter: duration.seconds
+            )
+            settings = next
+            try database.save(settings: settings)
+            try? database.insertEvent(
+                type: "Lockdown engaged",
+                message: "All traffic blocked except allowed exceptions",
+                detail: "\(reason); duration \(duration.label)",
+                succeeded: true
+            )
+            reload()
+        } catch {
+            try? database.insertEvent(type: "Lockdown failed", message: "Lockdown was not engaged", detail: error.localizedDescription, succeeded: false)
+            errorMessage = "Lockdown was not engaged: \(error.localizedDescription)"
+            reload()
+        }
+    }
+
+    public func liftLockdown(reason: String = "Lifted manually") async {
+        guard settings.lockdownEnabled, !isChangingEmergencyBlockingState else { return }
+        isChangingEmergencyBlockingState = true
+        defer { isChangingEmergencyBlockingState = false }
+
+        var next = settings
+        Self.clearLockdown(&next)
+        let rules = generator.rules(for: currentRules(), allowlist: allowlist, settings: next)
+        do {
+            try await firewallService.liftLockdown(rules: rules, settings: next)
+            settings = next
+            try database.save(settings: settings)
+            try? database.insertEvent(type: "Lockdown lifted", message: "Saved rules restored", detail: reason, succeeded: true)
+            reload()
+        } catch {
+            try? database.insertEvent(type: "Lockdown lift failed", message: "Lockdown may still be active", detail: error.localizedDescription, succeeded: false)
+            errorMessage = "Lockdown could not be lifted: \(error.localizedDescription). A timed lockdown is also restored by GlossWire's safety timer shortly after it expires."
+        }
+    }
+
+    private static func clearLockdown(_ settings: inout FirewallSettings) {
+        settings.lockdownEnabled = false
+        settings.lockdownToken = ""
+        settings.lockdownEngagedAt = nil
+        settings.lockdownExpiresAt = nil
+        settings.lockdownReason = ""
+    }
+
+    /// Rules for anything that must never carry lockdown, such as the boot-time startup anchor
+    /// and the restore copy used by the lockdown watchdog.
+    private func rulesWithoutLockdown() -> String {
+        var normal = settings
+        Self.clearLockdown(&normal)
+        return generator.rules(for: currentRules(), allowlist: allowlist, settings: normal)
+    }
+
+    private func synchronizeLockdownTimer() {
+        let target = settings.lockdownEnabled ? settings.lockdownExpiresAt : nil
+        guard target != scheduledLockdownExpiry else { return }
+        lockdownExpiryTask?.cancel()
+        scheduledLockdownExpiry = target
+        guard let target else {
+            lockdownExpiryTask = nil
+            return
+        }
+        lockdownExpiryTask = Task { [weak self] in
+            let delay = max(0, target.timeIntervalSinceNow)
+            try? await Task.sleep(for: .seconds(delay))
+            while !Task.isCancelled, self?.isChangingEmergencyBlockingState == true {
+                try? await Task.sleep(for: .seconds(1))
+            }
+            guard !Task.isCancelled else { return }
+            await self?.liftLockdown(reason: "Lockdown timer expired")
+        }
     }
 
     public func refreshRulePreview() {
@@ -531,7 +637,7 @@ public final class FirewallDashboardViewModel: ObservableObject {
 
     public func installStartupProtection() async {
         do {
-            try await startupProtectionService.install(mode: settings.startupMode, rulePreview: rulePreview, backup: settings.backupAnchorBeforeRewrite)
+            try await startupProtectionService.install(mode: settings.startupMode, rulePreview: rulesWithoutLockdown(), backup: settings.backupAnchorBeforeRewrite)
             settings.startupAcknowledged = true
             settings.startupAnchorInstalled = settings.startupMode != .monitorOnly
             settings.startupRulesLoaded = settings.startupMode != .monitorOnly
@@ -551,7 +657,7 @@ public final class FirewallDashboardViewModel: ObservableObject {
         guard settings.launchAtLogin, settings.startupMode == .strictStartupLock, settings.startupRulesLoaded else { return }
         didSynchronizeStrictStartupLockAfterLaunch = true
         do {
-            try await startupProtectionService.synchronizeRuntimeAfterLaunch(rulePreview: rulePreview)
+            try await startupProtectionService.synchronizeRuntimeAfterLaunch(rulePreview: rulesWithoutLockdown())
             settings.lastStartupSynchronizationAt = Date()
             try database.save(settings: settings)
             try database.insertEvent(type: "Strict startup lock released", message: "Runtime PF anchor synchronized", detail: StartupProtectionService.startupAnchor, succeeded: true)

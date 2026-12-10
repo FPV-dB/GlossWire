@@ -137,3 +137,120 @@ func capturedGoogleResolutionIsBlocked(hostname: String, address: String, expect
     #expect(try database.settings().anchorName == FirewallBlockService.anchorName)
     #expect(try database.settings().anchorPath == FirewallBlockService.anchorPath)
 }
+
+@Test func lockdownBlocksEverythingAfterLoopbackDNSDHCPAndAllowlist() {
+    var settings = FirewallSettings()
+    settings.lockdownEnabled = true
+    settings.lockdownToken = "abc123"
+    let allowlist = [
+        AllowlistEntry(id: 1, value: "192.0.2.10", note: "trusted", dateAdded: Date(), isEnabled: true),
+        AllowlistEntry(id: 2, value: "198.51.100.7", note: "disabled", dateAdded: Date(), isEnabled: false)
+    ]
+    let rules = FirewallRuleGenerator().rules(for: googleRules, allowlist: allowlist, settings: settings)
+
+    #expect(rules.hasPrefix("# GLOSSWIRE LOCKDOWN token=abc123"))
+    let loopback = try! #require(rules.range(of: "pass quick on lo0 all"))
+    let dns = try! #require(rules.range(of: "pass out quick proto { udp, tcp } from any to any port 53"))
+    let dhcp = try! #require(rules.range(of: "pass out quick inet proto udp from any port 68 to any port 67"))
+    let allow = try! #require(rules.range(of: "pass out quick to 192.0.2.10"))
+    let blockOut = try! #require(rules.range(of: "block drop out quick all"))
+    let blockIn = try! #require(rules.range(of: "block drop in quick all"))
+    for pass in [loopback, dns, dhcp, allow] {
+        #expect(pass.lowerBound < blockOut.lowerBound)
+        #expect(pass.lowerBound < blockIn.lowerBound)
+    }
+    #expect(!rules.contains("198.51.100.7"))
+    // LAN is not exempt, unlike the internet kill switch.
+    #expect(!rules.contains("192.168.0.0/16"))
+    // Individual block rules are redundant during lockdown and left out.
+    #expect(!rules.contains("192.178.0.0/15"))
+}
+
+@Test func lockdownCanDropDNSAndDHCPExceptions() {
+    var settings = FirewallSettings()
+    settings.lockdownEnabled = true
+    settings.lockdownAllowDNS = false
+    settings.lockdownAllowDHCP = false
+    let rules = FirewallRuleGenerator().rules(for: [], allowlist: [], settings: settings)
+    #expect(!rules.contains("port 53"))
+    #expect(!rules.contains("port 67"))
+    #expect(!rules.contains("icmp6"))
+    #expect(rules.contains("pass quick on lo0 all"))
+    #expect(rules.contains("block drop in quick all"))
+}
+
+@Test func lockdownOverridesEmergencyPauseAndKillSwitch() {
+    var settings = FirewallSettings()
+    settings.isBlockingPaused = true
+    settings.internetKillSwitchEnabled = true
+    settings.lockdownEnabled = true
+    let rules = FirewallRuleGenerator().rules(for: [], allowlist: [], settings: settings)
+    #expect(rules.contains("LOCKDOWN"))
+    #expect(!rules.contains("EMERGENCY PAUSE"))
+    #expect(!rules.contains("pass in quick inet from 10.0.0.0/8"))
+}
+
+@Test func lockdownSettingsPersist() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("sqlite")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let database = try FirewallDatabase(url: url)
+    let expires = Date(timeIntervalSince1970: 1_800_000_000)
+    var settings = FirewallSettings()
+    settings.lockdownEnabled = true
+    settings.lockdownToken = "tok"
+    settings.lockdownExpiresAt = expires
+    settings.lockdownReason = "Port scan detected"
+    settings.lockdownAllowDNS = false
+    settings.lockdownDuration = .oneHour
+    try database.save(settings: settings)
+    let reloaded = try database.settings()
+    #expect(reloaded.lockdownEnabled)
+    #expect(reloaded.lockdownToken == "tok")
+    #expect(reloaded.lockdownExpiresAt == expires)
+    #expect(reloaded.lockdownReason == "Port scan detected")
+    #expect(!reloaded.lockdownAllowDNS)
+    #expect(reloaded.lockdownAllowDHCP)
+    #expect(reloaded.lockdownDuration == .oneHour)
+}
+
+@Test func lockdownExpiryOnlyAppliesToTimedActiveLockdowns() {
+    let now = Date()
+    var settings = FirewallSettings()
+    settings.lockdownEnabled = true
+    settings.lockdownExpiresAt = now.addingTimeInterval(-1)
+    #expect(LockdownPolicy.isExpired(settings, now: now))
+    settings.lockdownExpiresAt = now.addingTimeInterval(60)
+    #expect(!LockdownPolicy.isExpired(settings, now: now))
+    settings.lockdownExpiresAt = nil
+    #expect(!LockdownPolicy.isExpired(settings, now: now))
+    settings.lockdownEnabled = false
+    settings.lockdownExpiresAt = now.addingTimeInterval(-1)
+    #expect(!LockdownPolicy.isExpired(settings, now: now))
+}
+
+@Test func timedLockdownScriptFlushesStatesAndStartsTokenCheckedWatchdog() {
+    let script = LockdownScriptBuilder.engageScript(
+        lockdownRules: "# GLOSSWIRE LOCKDOWN token=deadbeef\nblock drop in quick all\n",
+        restoreRules: "# normal\n",
+        settings: FirewallSettings(),
+        token: "deadbeef",
+        revertAfter: 900
+    )
+    #expect(script.contains("/sbin/pfctl -F states"))
+    #expect(script.contains("sleep 930;"))
+    #expect(script.contains("grep -q \"token=deadbeef\""))
+    #expect(script.contains(LockdownPolicy.restorePath(for: FirewallBlockService.anchorPath)))
+    #expect(script.contains(">/dev/null 2>&1 &"))
+}
+
+@Test func indefiniteLockdownScriptHasNoWatchdog() {
+    let script = LockdownScriptBuilder.engageScript(
+        lockdownRules: "block drop in quick all\n",
+        restoreRules: "# normal\n",
+        settings: FirewallSettings(),
+        token: "deadbeef",
+        revertAfter: nil
+    )
+    #expect(!script.contains("nohup"))
+    #expect(!script.contains("sleep"))
+}

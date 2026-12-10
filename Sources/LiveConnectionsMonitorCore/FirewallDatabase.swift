@@ -132,6 +132,14 @@ public final class FirewallDatabase: @unchecked Sendable {
                 case "blockedServiceIDs": settings.blockedServiceIDs = Set(value.split(separator: ",").map(String.init))
                 case "isBlockingPaused": settings.isBlockingPaused = value == "1"
                 case "internetKillSwitchEnabled": settings.internetKillSwitchEnabled = value == "1"
+                case "lockdownEnabled": settings.lockdownEnabled = value == "1"
+                case "lockdownEngagedAt": settings.lockdownEngagedAt = Double(value).map(Date.init(timeIntervalSince1970:))
+                case "lockdownExpiresAt": settings.lockdownExpiresAt = Double(value).map(Date.init(timeIntervalSince1970:))
+                case "lockdownReason": settings.lockdownReason = value
+                case "lockdownToken": settings.lockdownToken = value
+                case "lockdownAllowDNS": settings.lockdownAllowDNS = value != "0"
+                case "lockdownAllowDHCP": settings.lockdownAllowDHCP = value != "0"
+                case "lockdownDuration": settings.lockdownDuration = LockdownDuration(rawValue: value) ?? .fifteenMinutes
                 default: break
                 }
             }
@@ -168,7 +176,15 @@ public final class FirewallDatabase: @unchecked Sendable {
                 ("blockReputationMatchedConnections", settings.blockReputationMatchedConnections ? "1" : "0"),
                 ("blockedServiceIDs", settings.blockedServiceIDs.sorted().joined(separator: ",")),
                 ("isBlockingPaused", settings.isBlockingPaused ? "1" : "0"),
-                ("internetKillSwitchEnabled", settings.internetKillSwitchEnabled ? "1" : "0")
+                ("internetKillSwitchEnabled", settings.internetKillSwitchEnabled ? "1" : "0"),
+                ("lockdownEnabled", settings.lockdownEnabled ? "1" : "0"),
+                ("lockdownEngagedAt", settings.lockdownEngagedAt.map { String($0.timeIntervalSince1970) } ?? ""),
+                ("lockdownExpiresAt", settings.lockdownExpiresAt.map { String($0.timeIntervalSince1970) } ?? ""),
+                ("lockdownReason", settings.lockdownReason),
+                ("lockdownToken", settings.lockdownToken),
+                ("lockdownAllowDNS", settings.lockdownAllowDNS ? "1" : "0"),
+                ("lockdownAllowDHCP", settings.lockdownAllowDHCP ? "1" : "0"),
+                ("lockdownDuration", settings.lockdownDuration.rawValue)
             ] {
                 try execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", [.text(key), .text(value)])
             }

@@ -67,6 +67,22 @@ struct LiveConnectionsMonitorApp: App {
                     Task { await viewModel.liveConnectionsViewModel.refreshNow() }
                 }
                 .keyboardShortcut("r", modifiers: [.command])
+
+                Divider()
+
+                if viewModel.settings.lockdownEnabled {
+                    Button("Lift Lockdown") {
+                        Task { await viewModel.liftLockdown() }
+                    }
+                    .keyboardShortcut("l", modifiers: [.command, .shift])
+                } else {
+                    Button("Engage Lockdown…") {
+                        showConnections()
+                        viewModel.selectedSection = .dashboard
+                        viewModel.showLockdownConfirmation = true
+                    }
+                    .keyboardShortcut("l", modifiers: [.command, .shift])
+                }
             }
         }
 

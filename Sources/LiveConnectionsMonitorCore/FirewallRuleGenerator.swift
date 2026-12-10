@@ -4,6 +4,15 @@ public struct FirewallRuleGenerator: Sendable {
     public init() {}
 
     public func rules(for blockRules: [BlockRule], allowlist: [AllowlistEntry], settings: FirewallSettings) -> String {
+        // Lockdown wins over the emergency pause: engaging it is an explicit, later decision
+        // to cut traffic. "Stop All Blocking" lifts lockdown before pausing.
+        if settings.lockdownEnabled {
+            return LockdownRuleBuilder.anchorText(
+                allowlist: allowlist,
+                settings: settings,
+                token: settings.lockdownToken.isEmpty ? nil : settings.lockdownToken
+            )
+        }
         if settings.isBlockingPaused {
             return """
             # Managed by GlossWire.

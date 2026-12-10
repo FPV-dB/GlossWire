@@ -142,7 +142,7 @@ public struct NetworkIntelligenceAnalyzer: Sendable {
             DetectionCapability(id: "DNS leak assessment", available: false, detail: "Resolver-to-interface attribution is incomplete on some macOS configurations; the UI reports indeterminate rather than a verdict."),
             DetectionCapability(id: "DNS query history", available: provider.resolvesHostnames, detail: provider.resolvesHostnames ? "Available from provider-attributed hostname events." : "Observed hostnames are shown separately; query, cache, TTL, and requesting-process history need a DNS event provider."),
             DetectionCapability(id: "Executable change detection", available: true, detail: "Hashes readable running-app executables and compares durable signer/team identity snapshots."),
-            DetectionCapability(id: "Inbound port-scan detection", available: false, detail: "Needs inbound attempt telemetry; established-socket polling cannot prove scans.")
+            DetectionCapability(id: "Inbound port-scan detection", available: true, detail: "Uses PF logging of new inbound attempts read live from pflog0 (Protection > Attack Detection); needs logging turned on and the reader started.")
         ]
     }
 

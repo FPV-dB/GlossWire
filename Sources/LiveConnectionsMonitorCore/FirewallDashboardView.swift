@@ -58,6 +58,8 @@ public struct FirewallDashboardView: View {
                     InvestigationVisualsView(network: applicationNetworkViewModel)
                 case .extensions:
                     ExtensionsAndPluginsView()
+                case .attackDetection:
+                    AttackDetectionView(viewModel: viewModel)
                 case .blockedIPs:
                     blockedIPs
                 case .blocklists:
@@ -217,6 +219,7 @@ public struct FirewallDashboardView: View {
             }
 
             Section("PROTECTION") {
+                sidebarRow(.attackDetection)
                 sidebarRow(.blockedIPs)
                 sidebarRow(.blocklists)
                 sidebarRow(.countryBlocking)

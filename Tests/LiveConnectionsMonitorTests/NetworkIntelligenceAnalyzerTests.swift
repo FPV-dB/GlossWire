@@ -22,7 +22,7 @@ private func intelRecord(_ id: String, day: TimeInterval, app: String, remote: S
     #expect(coverage.first { $0.id == "Process upload spike detection" }?.available == true)
     #expect(coverage.first { $0.id == "Per-flow upload attribution" }?.available == false)
     #expect(coverage.first { $0.id == "DNS query history" }?.available == false)
-    #expect(coverage.first { $0.id == "Inbound port-scan detection" }?.available == false)
+    #expect(coverage.first { $0.id == "Inbound port-scan detection" }?.available == true)
 }
 
 @Test func uploadSpikeForecastAndServiceRecognitionUseSupportedEvidence() {

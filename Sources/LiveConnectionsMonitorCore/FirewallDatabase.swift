@@ -148,7 +148,7 @@ public final class FirewallDatabase: @unchecked Sendable {
 
     public func save(settings: FirewallSettings) throws {
         try queue.sync {
-            for (key, value) in [
+            var pairs: [(String, String)] = [
                 ("autoApplyImportedBlocklists", settings.autoApplyImportedBlocklists ? "1" : "0"),
                 ("confirmBeforeApplying", settings.confirmBeforeApplying ? "1" : "0"),
                 ("backupAnchorBeforeRewrite", settings.backupAnchorBeforeRewrite ? "1" : "0"),
@@ -175,7 +175,10 @@ public final class FirewallDatabase: @unchecked Sendable {
                 ("blockReputationMatchedConnections", settings.blockReputationMatchedConnections ? "1" : "0"),
                 ("blockedServiceIDs", settings.blockedServiceIDs.sorted().joined(separator: ",")),
                 ("isBlockingPaused", settings.isBlockingPaused ? "1" : "0"),
-                ("internetKillSwitchEnabled", settings.internetKillSwitchEnabled ? "1" : "0"),
+                ("internetKillSwitchEnabled", settings.internetKillSwitchEnabled ? "1" : "0")
+            ]
+            // Kept separate so the literal above stays small enough for the type checker.
+            pairs += [
                 ("attackLoggingEnabled", settings.attackLoggingEnabled ? "1" : "0"),
                 ("attackRateLimitEnabled", settings.attackRateLimitEnabled ? "1" : "0"),
                 ("attackRateLimitConnections", String(settings.attackRateLimitConnections)),
@@ -183,7 +186,8 @@ public final class FirewallDatabase: @unchecked Sendable {
                 ("autoBlockDetectedAttacks", settings.autoBlockDetectedAttacks ? "1" : "0"),
                 ("autoBlockMinimumSeverity", String(settings.autoBlockMinimumSeverity.rawValue)),
                 ("autoBlockPrivateSources", settings.autoBlockPrivateSources ? "1" : "0")
-            ] {
+            ]
+            for (key, value) in pairs {
                 try execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", [.text(key), .text(value)])
             }
         }

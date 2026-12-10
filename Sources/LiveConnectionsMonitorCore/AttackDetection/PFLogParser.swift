@@ -136,7 +136,8 @@ public struct PFLogParser: Sendable {
             var output = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
             let formatted = buffer.withUnsafeBytes { inet_ntop(family, $0.baseAddress, &output, socklen_t(output.count)) }
             guard formatted != nil else { return nil }
-            return String(cString: output).lowercased()
+            let bytes = output.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+            return String(decoding: bytes, as: UTF8.self).lowercased()
         }
         return nil
     }

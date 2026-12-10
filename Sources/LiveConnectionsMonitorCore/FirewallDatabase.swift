@@ -149,7 +149,7 @@ public final class FirewallDatabase: @unchecked Sendable {
 
     public func save(settings: FirewallSettings) throws {
         try queue.sync {
-            for (key, value) in [
+            let pairs: [(String, String)] = [
                 ("autoApplyImportedBlocklists", settings.autoApplyImportedBlocklists ? "1" : "0"),
                 ("confirmBeforeApplying", settings.confirmBeforeApplying ? "1" : "0"),
                 ("backupAnchorBeforeRewrite", settings.backupAnchorBeforeRewrite ? "1" : "0"),
@@ -185,7 +185,8 @@ public final class FirewallDatabase: @unchecked Sendable {
                 ("lockdownAllowDNS", settings.lockdownAllowDNS ? "1" : "0"),
                 ("lockdownAllowDHCP", settings.lockdownAllowDHCP ? "1" : "0"),
                 ("lockdownDuration", settings.lockdownDuration.rawValue)
-            ] {
+            ]
+            for (key, value) in pairs {
                 try execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", [.text(key), .text(value)])
             }
         }

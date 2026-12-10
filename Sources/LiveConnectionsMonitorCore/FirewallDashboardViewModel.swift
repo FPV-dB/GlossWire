@@ -18,6 +18,7 @@ public final class FirewallDashboardViewModel: ObservableObject {
     @Published public var rulePreview = ""
     @Published public var errorMessage: String?
     @Published public var importWarnings: [String] = []
+    @Published public var lastBulkAddResult: BulkIPEntryResult?
     @Published public var pendingApplyConfirmation = false
     @Published public var pendingLookupProviderID: String?
     @Published public var pendingLookupIP: String?
@@ -46,6 +47,7 @@ public final class FirewallDashboardViewModel: ObservableObject {
     public let liveConnectionsViewModel: LiveConnectionsViewModel
     private let database: FirewallDatabase
     private let importer = BlocklistImportService()
+    private let bulkParser = BulkIPEntryParser()
     private let generator = FirewallRuleGenerator()
     private let firewallService: FirewallBlockService
     private let lookupService = LookupService()
@@ -110,6 +112,32 @@ public final class FirewallDashboardViewModel: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Previews what `addManualBlocks(fromText:)` would do, without changing anything.
+    public func previewManualBlocks(fromText text: String) -> BulkIPEntryResult {
+        bulkParser.parse(text, existing: manualBlocks.map(\.address))
+    }
+
+    /// Adds every valid IPv4/IPv6 address or CIDR in pasted text as a manual block.
+    /// Duplicates and already-blocked values are skipped; invalid or unsafe values are reported, not added.
+    @discardableResult
+    public func addManualBlocks(fromText text: String, note: String = "Manual block", direction: FirewallDirection = .both) -> BulkIPEntryResult {
+        let result = previewManualBlocks(fromText: text)
+        lastBulkAddResult = result
+        guard !result.accepted.isEmpty else { return result }
+        do {
+            for address in result.accepted {
+                try database.insertManualBlock(address: address, direction: direction, note: note)
+            }
+            let message = result.accepted.count == 1 ? result.accepted[0] : "\(result.accepted.count) addresses"
+            try database.insertEvent(type: "Connection blocked manually", message: message, detail: result.summary, succeeded: true)
+            reload()
+        } catch {
+            errorMessage = error.localizedDescription
+            reload()
+        }
+        return result
     }
 
     public func deleteManualBlock(id: Int64) {

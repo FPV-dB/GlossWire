@@ -385,14 +385,37 @@ public struct FirewallDashboardView: View {
 
     private var blockedIPs: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                TextField("IP or CIDR", text: $manualValue)
+            let preview = viewModel.previewManualBlocks(fromText: manualValue)
+            HStack(alignment: .top) {
+                TextField("IP or CIDR, or paste many (one per line, or comma/space separated)", text: $manualValue, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
-                Button("Add Manual Block") {
-                    viewModel.addManualBlock(manualValue)
-                    manualValue = ""
+                    .font(.system(.body, design: .monospaced))
+                    .lineLimit(1...10)
+                Button(preview.accepted.count > 1 ? "Block \(preview.accepted.count) IPs" : "Add Manual Block") {
+                    let result = viewModel.addManualBlocks(fromText: manualValue)
+                    // Keep only the rejected values in the box so they can be fixed and retried.
+                    manualValue = result.rejected.map(\.value).joined(separator: "\n")
                 }
-                .disabled(manualValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(preview.accepted.isEmpty)
+            }
+            if !manualValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(preview.summary)
+                    .font(.caption)
+                    .foregroundStyle(preview.rejected.isEmpty ? Color.secondary : Color.orange)
+            }
+            if let result = viewModel.lastBulkAddResult {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Last add: \(result.summary)")
+                    ForEach(result.rejected.prefix(10), id: \.self) { entry in
+                        Text("\(entry.value): \(entry.reason)").foregroundStyle(.orange)
+                    }
+                    if result.rejected.count > 10 {
+                        Text("…and \(result.rejected.count - 10) more invalid").foregroundStyle(.orange)
+                    }
+                    ForEach(result.warnings.prefix(5), id: \.self) { Text($0).foregroundStyle(.yellow) }
+                }
+                .font(.caption.monospaced())
+                .textSelection(.enabled)
             }
             Table(viewModel.manualBlocks) {
                 TableColumn("IP") { Text($0.address).font(.system(.body, design: .monospaced)) }

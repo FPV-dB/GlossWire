@@ -43,9 +43,14 @@ public final class FirewallDashboardViewModel: ObservableObject {
     @Published public var showStopAllBlockingConfirmation = false
     @Published public var isChangingEmergencyBlockingState = false
     @Published public var showInternetKillSwitchConfirmation = false
+    @Published public var rateLimitedSources: [String] = []
+    @Published public var rateLimitTableMessage: String?
 
     public let liveConnectionsViewModel: LiveConnectionsViewModel
-    private let database: FirewallDatabase
+    let database: FirewallDatabase
+    public let attackDetection: AttackDetectionViewModel
+    var loggedAttackDetectionIDs = Set<String>()
+    var autoBlockApplyTask: Task<Void, Never>?
     private let importer = BlocklistImportService()
     private let bulkParser = BulkIPEntryParser()
     private let generator = FirewallRuleGenerator()
@@ -60,11 +65,18 @@ public final class FirewallDashboardViewModel: ObservableObject {
     private let reputationStore = ReputationBlockListStore.shared
     private var didSynchronizeStrictStartupLockAfterLaunch = false
 
-    public init(database: FirewallDatabase, liveConnectionsViewModel: LiveConnectionsViewModel, firewallService: FirewallBlockService) {
+    public init(
+        database: FirewallDatabase,
+        liveConnectionsViewModel: LiveConnectionsViewModel,
+        firewallService: FirewallBlockService,
+        attackDetection: AttackDetectionViewModel? = nil
+    ) {
         self.database = database
         self.liveConnectionsViewModel = liveConnectionsViewModel
         self.firewallService = firewallService
+        self.attackDetection = attackDetection ?? AttackDetectionViewModel()
         reload()
+        configureAttackDetection()
     }
 
     public func reload() {
@@ -917,6 +929,7 @@ public enum FirewallSection: String, CaseIterable, Identifiable, Sendable {
     case investigations = "Investigations"
     case visuals = "Visuals"
     case extensions = "Extensions"
+    case attackDetection = "Attack Detection"
     case blockedIPs = "Blocked IPs"
     case blocklists = "Blocklists"
     case countryBlocking = "Country Blocking"
@@ -941,6 +954,7 @@ public enum FirewallSection: String, CaseIterable, Identifiable, Sendable {
         case .investigations: "eye.circle"
         case .visuals: "point.3.connected.trianglepath.dotted"
         case .extensions: "puzzlepiece.extension"
+        case .attackDetection: "bolt.shield"
         case .blockedIPs: "shield"
         case .blocklists: "list.bullet.rectangle"
         case .countryBlocking: "globe"

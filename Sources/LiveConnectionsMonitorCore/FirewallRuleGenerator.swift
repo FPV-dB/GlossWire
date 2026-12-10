@@ -19,6 +19,12 @@ public struct FirewallRuleGenerator: Sendable {
             "# Do not place unrelated rules in this file.",
             ""
         ]
+        if settings.attackRateLimitEnabled {
+            lines.append(contentsOf: [
+                "table <\(Self.attackerTable)> persist",
+                ""
+            ])
+        }
         if settings.internetKillSwitchEnabled {
             lines.append(contentsOf: [
                 "# INTERNET KILL SWITCH: preserve loopback, LAN, multicast, and broadcast; isolate public networks.",
@@ -63,6 +69,13 @@ public struct FirewallRuleGenerator: Sendable {
             }
             lines.append("")
         }
+        if settings.attackRateLimitEnabled {
+            let log = settings.attackLoggingEnabled ? " log" : ""
+            lines.append("# Attack defence: sources that opened TCP connections too fast (cleared when rules reload)")
+            lines.append("block drop in\(log) quick from <\(Self.attackerTable)>")
+            lines.append("")
+        }
+        let inboundLog = settings.attackLoggingEnabled ? " log" : ""
         for group in FirewallRuleGroup.allCases where group != .trustedAllowlist {
             let groupRules = blockRules.filter {
                 $0.group == group && $0.isEnabled
@@ -73,16 +86,44 @@ public struct FirewallRuleGenerator: Sendable {
             for rule in groupRules.sorted(by: { $0.value < $1.value }) {
                 switch rule.direction {
                 case .inbound:
-                    lines.append("block drop in quick from \(rule.value)")
+                    lines.append("block drop in\(inboundLog) quick from \(rule.value)")
                 case .outbound:
                     lines.append("block drop out quick to \(rule.value)")
                 case .both:
-                    lines.append("block drop in quick from \(rule.value)")
+                    lines.append("block drop in\(inboundLog) quick from \(rule.value)")
                     lines.append("block drop out quick to \(rule.value)")
                 }
             }
             lines.append("")
         }
+        lines.append(contentsOf: attackMonitoringRules(settings: settings))
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    public static let attackerTable = "glosswire_attackers"
+
+    /// Non-quick pass rules at the end of the anchor. They only create state for new inbound
+    /// attempts (so PF can log them and rate-limit TCP); any block rule still wins.
+    func attackMonitoringRules(settings: FirewallSettings) -> [String] {
+        guard settings.attackLoggingEnabled || settings.attackRateLimitEnabled else { return [] }
+        let log = settings.attackLoggingEnabled ? " log" : ""
+        var tcpOptions = "keep state"
+        if settings.attackRateLimitEnabled {
+            let connections = min(10_000, max(1, settings.attackRateLimitConnections))
+            let seconds = min(3_600, max(1, settings.attackRateLimitSeconds))
+            tcpOptions = "keep state (max-src-conn-rate \(connections)/\(seconds), overload <\(Self.attackerTable)> flush global)"
+        }
+        var lines = ["# Attack detection: record new inbound attempts on pflog0 (does not allow anything new)"]
+        lines.append("pass in\(log) on ! lo0 proto tcp from any to any flags S/SA \(tcpOptions)")
+        if settings.attackLoggingEnabled {
+            lines.append(contentsOf: [
+                "pass in log on ! lo0 inet proto udp from any to ! 224.0.0.0/4 keep state",
+                "pass in log on ! lo0 inet6 proto udp from any to ! ff00::/8 keep state",
+                "pass in log on ! lo0 inet proto icmp from any to any icmp-type echoreq keep state",
+                "pass in log on ! lo0 inet6 proto icmp6 from any to any icmp6-type echoreq keep state"
+            ])
+        }
+        lines.append("")
+        return lines
     }
 }

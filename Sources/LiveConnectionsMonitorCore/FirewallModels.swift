@@ -178,6 +178,15 @@ public struct FirewallSettings: Hashable, Sendable {
     public var blockedServiceIDs: Set<String> = []
     public var isBlockingPaused = false
     public var internetKillSwitchEnabled = false
+    /// Adds PF `log` rules so new inbound attempts reach pflog0 for attack detection.
+    public var attackLoggingEnabled = false
+    /// PF max-src-conn-rate + overload table: drops a source that opens TCP connections too fast.
+    public var attackRateLimitEnabled = false
+    public var attackRateLimitConnections = 40
+    public var attackRateLimitSeconds = 5
+    public var autoBlockDetectedAttacks = false
+    public var autoBlockMinimumSeverity: AttackSeverity = .high
+    public var autoBlockPrivateSources = false
 }
 
 public enum NetworkServiceBlockPreset: String, CaseIterable, Identifiable, Sendable {

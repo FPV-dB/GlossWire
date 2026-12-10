@@ -178,6 +178,14 @@ public struct FirewallSettings: Hashable, Sendable {
     public var blockedServiceIDs: Set<String> = []
     public var isBlockingPaused = false
     public var internetKillSwitchEnabled = false
+    public var lockdownEnabled = false
+    public var lockdownEngagedAt: Date?
+    public var lockdownExpiresAt: Date?
+    public var lockdownReason = ""
+    public var lockdownToken = ""
+    public var lockdownAllowDNS = true
+    public var lockdownAllowDHCP = true
+    public var lockdownDuration: LockdownDuration = .fifteenMinutes
 }
 
 public enum NetworkServiceBlockPreset: String, CaseIterable, Identifiable, Sendable {

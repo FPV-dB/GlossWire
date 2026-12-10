@@ -83,6 +83,23 @@ public actor FirewallBlockService {
         try await runner.runAppleScriptWithAdministratorPrivileges(shellScript: script)
     }
 
+    /// Loads the lockdown anchor, cuts existing connections and, for timed lockdowns, starts a
+    /// root watchdog that restores `restoreRules` if the app has not lifted lockdown in time.
+    public func engageLockdown(lockdownRules: String, restoreRules: String, settings: FirewallSettings, token: String, revertAfter: TimeInterval?) async throws {
+        let script = LockdownScriptBuilder.engageScript(
+            lockdownRules: lockdownRules,
+            restoreRules: restoreRules,
+            settings: settings,
+            token: token,
+            revertAfter: revertAfter
+        )
+        try await runner.runAppleScriptWithAdministratorPrivileges(shellScript: script)
+    }
+
+    public func liftLockdown(rules: String, settings: FirewallSettings) async throws {
+        try await runner.runAppleScriptWithAdministratorPrivileges(shellScript: LockdownScriptBuilder.liftScript(rules: rules, settings: settings))
+    }
+
     private func anchorText(for blockedIPs: Set<String>) -> String {
         var lines = [
             "# Managed by Live Connections Monitor.",

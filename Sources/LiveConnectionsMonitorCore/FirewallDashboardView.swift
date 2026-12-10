@@ -136,6 +136,14 @@ public struct FirewallDashboardView: View {
         } message: {
             Text("GlossWire will block public IPv4 and IPv6 traffic while allowing loopback, private/link-local LAN ranges, multicast, and broadcast. Existing stateful connections may take a moment to expire. Administrator approval is required.")
         }
+        .alert("Engage Lockdown?", isPresented: $viewModel.showLockdownConfirmation) {
+            Button("Cancel", role: .cancel) {}
+            Button("Lock Down for \(viewModel.settings.lockdownDuration.label.lowercased())", role: .destructive) {
+                Task { await viewModel.engageLockdown() }
+            }
+        } message: {
+            Text(LockdownStatusBanner.confirmationMessage(settings: viewModel.settings, allowlistCount: viewModel.allowlist.filter(\.isEnabled).count))
+        }
         .sheet(isPresented: $viewModel.showLookupPrivacyWarning) {
             VStack(alignment: .leading, spacing: 14) {
                 Label("Third-party lookup", systemImage: "globe")
@@ -296,6 +304,9 @@ public struct FirewallDashboardView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if viewModel.settings.lockdownEnabled {
+                        LockdownStatusBanner(viewModel: viewModel)
+                    }
                     dashboardWelcome
                     dashboardHero
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 12)], spacing: 12) {
@@ -329,6 +340,16 @@ public struct FirewallDashboardView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            if !viewModel.settings.lockdownEnabled {
+                Button(role: .destructive) {
+                    viewModel.showLockdownConfirmation = true
+                } label: {
+                    Label("Lockdown", systemImage: "lock.shield.fill")
+                }
+                .controlSize(.large)
+                .disabled(viewModel.isChangingEmergencyBlockingState)
+                .help("Block all traffic except loopback, DNS/DHCP and your Trusted Allowlist")
+            }
             Button {
                 viewModel.selectedSection = .liveConnections
             } label: {
@@ -1299,6 +1320,40 @@ public struct FirewallSettingsView: View {
                             Task { await viewModel.refreshStartupStatus() }
                         }
                     }
+                }
+
+                Section("Lockdown") {
+                    HStack {
+                        Label(
+                            viewModel.settings.lockdownEnabled ? "Lockdown active: all traffic blocked" : "Lockdown off",
+                            systemImage: viewModel.settings.lockdownEnabled ? "lock.shield.fill" : "lock.open"
+                        )
+                        .foregroundStyle(viewModel.settings.lockdownEnabled ? .red : .secondary)
+                        Spacer()
+                        if viewModel.settings.lockdownEnabled {
+                            Button("Lift Lockdown") { Task { await viewModel.liftLockdown() } }
+                                .buttonStyle(.borderedProminent)
+                        } else {
+                            Button("Engage Lockdown…", role: .destructive) { viewModel.showLockdownConfirmation = true }
+                        }
+                    }
+                    .disabled(viewModel.isChangingEmergencyBlockingState)
+                    Picker("Lift automatically after", selection: Binding(
+                        get: { viewModel.settings.lockdownDuration },
+                        set: { viewModel.settings.lockdownDuration = $0; viewModel.saveSettings() }
+                    )) {
+                        ForEach(LockdownDuration.allCases) { Text($0.label).tag($0) }
+                    }
+                    Toggle("Allow DNS lookups", isOn: Binding(
+                        get: { viewModel.settings.lockdownAllowDNS },
+                        set: { viewModel.settings.lockdownAllowDNS = $0; viewModel.saveSettings() }
+                    ))
+                    Toggle("Keep the network link alive (DHCP and IPv6 neighbour discovery)", isOn: Binding(
+                        get: { viewModel.settings.lockdownAllowDHCP },
+                        set: { viewModel.settings.lockdownAllowDHCP = $0; viewModel.saveSettings() }
+                    ))
+                    Text("Lockdown drops every inbound and outbound packet, LAN included, and cuts open connections. Loopback, the options above and enabled Trusted Allowlist entries (\(viewModel.allowlist.filter(\.isEnabled).count)) still pass. Saved rules are kept and return when lockdown lifts. Timed lockdowns are also undone by a root safety timer if GlossWire quits. Options apply the next time lockdown is engaged.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
 
                 Section("Firewall") {

@@ -10,6 +10,10 @@ SIGN_IDENTITY="${GLOSSWIRE_SIGN_IDENTITY:--}"
 
 cd "$ROOT"
 DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" swift build -c release
+# Newer SwiftPM versions put products under .build/out/Products/Release.
+if [ ! -x "$EXE" ]; then
+  EXE="$(swift build -c release --show-bin-path)/LiveConnectionsMonitor"
+fi
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
